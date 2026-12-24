@@ -1,5 +1,6 @@
 import { supabase } from "../supabase";
 import { parseNote } from "../note-parser";
+import { askClassChat, type Proposal } from "../class-chat-client";
 
 interface InboxRow {
   id: string;
@@ -13,10 +14,28 @@ interface InboxRow {
 // agent ທີ່ໜ້ານີ້ສະແດງລາຍງານ (ຕ້ອງກົງກັບຄໍລຳ agent ໃນຕາຕະລາງ inbox)
 const AGENT_ID = "class-agent";
 const TZ = "Asia/Vientiane";
+const DAYS = ["", "ຈັນ", "ອັງຄານ", "ພຸດ", "ພະຫັດ", "ສຸກ", "ເສົາ", "ອາທິດ"];
 
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ESC[c] ?? c);
 const fmt = (iso: string): string => new Date(iso).toLocaleString("sv-SE", { timeZone: TZ });
+
+// Turn a validated AI proposal into one line of text for the student.
+// cancel/move have no required message, so we build the sentence from the fields.
+function describeProposal(p: Proposal): string {
+  if (p.intent === "cancel") {
+    return `ຢຸດຮຽນ ${p.subject ?? ""} ວັນທີ ${p.date ?? ""}`;
+  }
+  if (p.intent === "move" && p.scope === "once") {
+    return `ຍ້າຍ ${p.subject ?? ""} ຈາກວັນທີ ${p.date ?? ""} ໄປ ${p.to_date ?? ""}`;
+  }
+  if (p.intent === "move" && p.scope === "permanent") {
+    const from = DAYS[p.from_day_of_week ?? 0] ?? "";
+    const to = DAYS[p.to_day_of_week ?? 0] ?? "";
+    return `ຍ້າຍ ${p.subject ?? ""} ຖາວອນ ຈາກມື້${from} ໄປມື້${to}`;
+  }
+  return p.message;
+}
 
 async function loadRows(): Promise<InboxRow[]> {
   const { data, error } = await supabase
@@ -87,27 +106,43 @@ export async function mountAgent(app: HTMLElement): Promise<void> {
     }
   };
 
-  // ສົ່ງຂໍ້ຄວາມແຊັດ: ແປງເປັນ kind ແລ້ວບັນທຶກລົງ class_notes
+  // Step 5b-4: ask the AI first. A valid proposal is only SHOWN (no DB write until the 5c confirm card).
+  // If the AI fails for any reason, fall back to the keyword parser and save to class_notes as before.
   const submitChat = async (): Promise<void> => {
     chatMsg.className = "muted";
     chatMsg.textContent = "";
-    const parsed = parseNote(chat.value);
-    if (!parsed) {
+    const text = chat.value.trim();
+    if (text === "") {
       chatMsg.textContent = "ກະລຸນາພິມຂໍ້ຄວາມກ່ອນ";
       return;
     }
     send.disabled = true;
-    const { error } = await supabase
-      .from("class_notes")
-      .insert({ kind: parsed.kind, content: parsed.content });
-    send.disabled = false;
-    if (error) {
-      chatMsg.className = "err";
-      chatMsg.textContent = error.message;
-      return;
+    try {
+      chatMsg.textContent = "AI ກຳລັງຄິດ…";
+      const proposal = await askClassChat(text);
+      if (proposal) {
+        chatMsg.textContent = `🤖 ${describeProposal(proposal)} (intent = ${proposal.intent}) — ຍັງບໍ່ໄດ້ບັນທຶກ`;
+        return;
+      }
+
+      const parsed = parseNote(text);
+      if (!parsed) {
+        chatMsg.textContent = "ກະລຸນາພິມຂໍ້ຄວາມກ່ອນ";
+        return;
+      }
+      const { error } = await supabase
+        .from("class_notes")
+        .insert({ kind: parsed.kind, content: parsed.content });
+      if (error) {
+        chatMsg.className = "err";
+        chatMsg.textContent = error.message;
+        return;
+      }
+      chat.value = "";
+      chatMsg.textContent = `ບັນທຶກແລ້ວ (kind = ${parsed.kind}) — AI ບໍ່ຕອບ ໃຊ້ຕົວຈັບຄຳແທນ`;
+    } finally {
+      send.disabled = false;
     }
-    chat.value = "";
-    chatMsg.textContent = `ບັນທຶກແລ້ວ (kind = ${parsed.kind})`;
   };
 
   send.addEventListener("click", () => void submitChat());
