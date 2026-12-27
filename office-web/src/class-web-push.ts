@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 
-type PushState = 'unsupported' | 'off' | 'enabled' | 'denied';
+type PushState = 'unsupported' | 'needs-home-screen' | 'off' | 'enabled' | 'denied';
 type PushApiResult<T> = { data: T | null; error: { message: string } | null };
 
 function decodeKey(value: string): ArrayBuffer {
@@ -20,6 +20,11 @@ export function createClassWebPush() {
   }
 
   async function state(): Promise<PushState> {
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const standalone = window.matchMedia('(display-mode: standalone)').matches
+      || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+    if (ios && !standalone) return 'needs-home-screen';
     if (!supported || !window.isSecureContext) return 'unsupported';
     if (Notification.permission === 'denied') return 'denied';
     try {

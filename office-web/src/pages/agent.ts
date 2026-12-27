@@ -261,13 +261,14 @@ export async function mountAgent(app: HTMLElement, signal: AbortSignal, userId: 
     const state = await push.state();
     const labels = {
       unsupported: "Push ບໍ່ຮອງຮັບໃນ browser/ລຸ້ນນີ້",
+      "needs-home-screen": "iPhone: ເພີ່ມເວັບໃສ່ Home Screen ແລ້ວເປີດຈາກໄອຄອນກ່ອນ",
       denied: "ການແຈ້ງເຕືອນຖືກປະຕິເສດ",
       enabled: "Push ເປີດຢູ່",
       off: "Push ປິດຢູ່",
     };
     pushStatus.textContent = labels[state];
     pushToggle.textContent = state === "enabled" ? "ປິດ Push" : "ເປີດ Push ເມື່ອປິດເວັບ";
-    pushToggle.disabled = state === "unsupported" || state === "denied";
+    pushToggle.disabled = state === "unsupported" || state === "needs-home-screen" || state === "denied";
   };
   void updatePushUI();
   pushToggle.addEventListener("click", () => {
