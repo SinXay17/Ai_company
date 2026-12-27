@@ -18,38 +18,26 @@ function memoryInbox() {
   return { rows, writer };
 }
 
-test("inbox delivers per user and Discord retains single-recipient behavior", async () => {
+test("inbox delivers per user", async () => {
   const { rows, writer } = memoryInbox();
-  const messages: string[] = [];
-  const result = await deliverReports(new Map([["a", "Math"]]), date, writer, async m => { messages.push(m); });
+  const result = await deliverReports(new Map([["a", "Math"]]), date, writer);
   assert.deepEqual(result.inbox, { sent: 1, skipped: 0, failed: 0 });
-  assert.equal(result.discord, "sent");
-  assert.deepEqual(messages, ["Math"]);
+  assert.deepEqual(result.errors, []);
   assert.equal(rows.size, 1);
 });
 
 test("one inbox failure does not stop other recipients", async () => {
   const { rows, writer } = memoryInbox();
-  let discord = false;
   const result = await deliverReports(new Map([["a", "Math"], ["b", "English"]]), date,
     async (user, body, day) => {
       if (user === "a") throw new Error("simulated failure");
       return writer(user, body, day);
-    }, async () => { discord = true; });
+    });
   assert.deepEqual(result.inbox, { sent: 1, skipped: 0, failed: 1 });
-  assert.equal(result.discord, "skipped");
-  assert.equal(discord, false);
+  assert.equal(result.errors.length, 1);
   assert.deepEqual([...rows.values()], ["English"]);
 });
 
-test("Discord failure is independent of inbox delivery", async () => {
-  const { rows, writer } = memoryInbox();
-  const result = await deliverReports(new Map([["a", "Math"]]), date, writer,
-    async () => { throw new Error("simulated Discord failure"); });
-  assert.equal(result.discord, "failed");
-  assert.equal(result.inbox.sent, 1);
-  assert.equal(rows.size, 1);
-});
 
 test("repeated and concurrent calls through one writer skip duplicates", async () => {
   const { rows, writer } = memoryInbox();

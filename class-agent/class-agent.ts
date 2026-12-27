@@ -1,5 +1,8 @@
 import { google } from "googleapis";
 import { createClient } from "@supabase/supabase-js";
+import { createChangeInboxWriter } from "./change-inbox";
+import { deliverReports } from "./inbox-delivery";
+import { includeUpcomingChanges } from "./upcoming-changes";
 import {
   buildScheduleReports,
   laosDate,
@@ -11,7 +14,6 @@ import {
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
 const SERVICE_ACCOUNT_KEY = process.env.GOOGLE_SERVICE_ACCOUNT_KEY;
-const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL;
 const LOG_SHEET_ID = process.env.LOG_SHEET_ID;
 
 type RunStatus = "SUCCESS" | "FAILURE";
@@ -71,7 +73,7 @@ async function loadScheduleInputs(date: string): Promise<{
       supabase
         .from("class_notes")
         .select("id, user_id, note_date, kind, content, created_at")
-        .eq("note_date", date)
+        .gte("note_date", date)
         .order("id")
         .range(from, to),
     ),
@@ -79,35 +81,44 @@ async function loadScheduleInputs(date: string): Promise<{
   return { schedule, overrides, notes };
 }
 
-async function writeInbox(
-  userId: string,
-  body: string,
-  date: string,
-): Promise<void> {
-  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY)
-    throw new Error("ຂາດການຕັ້ງຄ່າ Supabase");
+function makeInboxWriter() {
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) throw new Error("ຂາດການຕັ້ງຄ່າ Supabase");
   const supabase = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { error } = await supabase.from("inbox").insert({
-    user_id: userId,
-    agent: "class-agent",
-    title: "ຕາຕະລາງຮຽນ " + date,
-    body,
+  return createChangeInboxWriter({
+    async latest(userId, titles) {
+      const { data, error } = await supabase.from("inbox").select("title, body")
+        .eq("user_id", userId).eq("agent", "class-agent").in("title", titles)
+        .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1);
+      if (error) throw new Error("ກວດ Inbox ບໍ່ສຳເລັດ: " + error.message);
+      return data?.[0] ?? null;
+    },
+    async insert(userId, title, body) {
+      const { error } = await supabase.from("inbox").insert({
+        user_id: userId, agent: "class-agent", title, body,
+      });
+      if (error) throw new Error("ບັນທຶກ Inbox ບໍ່ສຳເລັດ: " + error.message);
+    },
   });
-  if (error) throw new Error("ບັນທຶກ Inbox ບໍ່ສຳເລັດ: " + error.message);
 }
 
-async function sendToDiscord(message: string): Promise<void> {
-  if (!WEBHOOK_URL) throw new Error("ຂາດ DISCORD_WEBHOOK_URL ໃນ environment");
-
-  const response = await fetch(WEBHOOK_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content: message }),
+async function includePreviousRecipients(date: string, reports: Map<string, string>): Promise<void> {
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) throw new Error("ຂາດການຕັ້ງຄ່າ Supabase");
+  const supabase = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
   });
-  if (!response.ok)
-    throw new Error(`ສົ່ງເຂົ້າ Discord ບໍ່ສຳເລັດ: ${response.status}`);
+  const title = "ຕາຕະລາງຮຽນ " + date;
+  for (let from = 0; ; from += 500) {
+    const { data, error } = await supabase.from("inbox").select("user_id")
+      .eq("agent", "class-agent").in("title", [title, "ປ່ຽນແປງ " + title])
+      .order("id").range(from, from + 499);
+    if (error) throw new Error("ກວດ Inbox ບໍ່ສຳເລັດ: " + error.message);
+    for (const row of data ?? []) {
+      if (!reports.has(row.user_id)) reports.set(row.user_id, title + "\nມື້ນີ້ບໍ່ມີຄາບຮຽນ");
+    }
+    if (!data || data.length < 500) return;
+  }
 }
 
 async function logRun(status: RunStatus, detail: string): Promise<void> {
@@ -155,26 +166,15 @@ async function main(): Promise<void> {
     const date = laosDate(new Date());
     const { schedule, overrides, notes } = await loadScheduleInputs(date);
     const reports = buildScheduleReports(date, schedule, overrides, notes);
-    const failures: string[] = [];
-    for (const [userId, message] of reports) {
-      try {
-        await writeInbox(userId, message, date);
-      } catch (error) {
-        failures.push(errorMessage(error));
-      }
-    }
-    if (reports.size <= 1) {
-      const message = reports.values().next().value ?? "ມື້ນີ້ບໍ່ມີຄາບຮຽນ";
-      try {
-        await sendToDiscord(message);
-      } catch (error) {
-        failures.push(errorMessage(error));
-      }
-    } else {
-      failures.push("ຂ້າມ Discord: ຍັງບໍ່ມີຊ່ອງແຍກສຳລັບຫຼາຍຜູ້ໃຊ້");
-    }
-    detail = `ລາຍງານ ${reports.size} ຜູ້ໃຊ້`;
-    if (failures.length) throw new Error(failures.join("; "));
+    includeUpcomingChanges(date, reports, schedule, overrides, notes);
+    await includePreviousRecipients(date, reports);
+    let writer: ReturnType<typeof makeInboxWriter> | undefined;
+    const result = await deliverReports(reports, date, async (userId, body, day) => {
+      writer ??= makeInboxWriter();
+      return writer(userId, body, day);
+    });
+    detail = `Inbox: ສຳເລັດ ${result.inbox.sent}, ຂ້າມ ${result.inbox.skipped}, ລົ້ມເຫຼວ ${result.inbox.failed}`;
+    if (result.errors.length) throw new Error(detail + "; " + result.errors.join("; "));
     console.log(detail);
   } catch (error: unknown) {
     status = "FAILURE";

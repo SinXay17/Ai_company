@@ -1,6 +1,5 @@
 export type DeliveryResult = {
   inbox: { sent: number; skipped: number; failed: number };
-  discord: "sent" | "failed" | "skipped";
   errors: string[];
 };
 
@@ -11,11 +10,9 @@ export async function deliverReports(
   reports: Map<string, string>,
   date: string,
   writeInbox: InboxDelivery,
-  sendDiscord: (message: string) => Promise<void>,
-  shouldSendDiscord = true,
 ): Promise<DeliveryResult> {
   const result: DeliveryResult = {
-    inbox: { sent: 0, skipped: 0, failed: 0 }, discord: "skipped", errors: [],
+    inbox: { sent: 0, skipped: 0, failed: 0 }, errors: [],
   };
   for (const [userId, message] of reports) {
     try {
@@ -24,16 +21,6 @@ export async function deliverReports(
     } catch (error) {
       result.inbox.failed++;
       result.errors.push(`Inbox: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  // Preserve the existing single-webhook behavior for zero or one recipient.
-  if (reports.size <= 1 && shouldSendDiscord) {
-    try {
-      await sendDiscord(reports.values().next().value ?? "ມື້ນີ້ບໍ່ມີຄາບຮຽນ");
-      result.discord = "sent";
-    } catch (error) {
-      result.discord = "failed";
-      result.errors.push(`Discord: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return result;

@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { createChangeInboxWriter, type InboxSnapshot } from "./change-inbox";
 import { buildScheduleReports, type ScheduleRow, type OverrideRow, type NoteRow } from "./daily-reports";
 import { includeUpcomingChanges } from "./upcoming-changes";
-import { deliverReports } from "./inbox-delivery";
 
 const day = "2026-12-28";
 const row: ScheduleRow = { id: "s", user_id: "a", subject: "Math", day_of_week: 1,
@@ -84,23 +83,13 @@ test("future homework and weekly schedule edits update only the owner", async ()
   assert.match(next.get("a")!, /Future exercises/);
 });
 
-test("failed Discord delivery can retry without duplicating inbox", async () => {
+test("failed inbox delivery retries without duplicating successful recipients", async () => {
   const db = memory();
   const write = createChangeInboxWriter(db.storage);
-  const reports = new Map([["a", "Math"]]);
-  let delivered = false;
-  let attempts = 0;
-  const send = async () => {
-    if (++attempts === 1) throw new Error("simulated");
-    delivered = true;
-  };
-  const first = await deliverReports(reports, day, write, send, !delivered);
-  assert.equal(first.discord, "failed");
-  const retry = await deliverReports(reports, day, write, send, !delivered);
-  assert.equal(retry.discord, "sent");
-  assert.equal(retry.inbox.skipped, 1);
-  const repeated = await deliverReports(reports, day, write, send, !delivered);
-  assert.equal(repeated.discord, "skipped");
-  assert.equal(attempts, 2);
-  assert.equal(db.rows.length, 1);
+  await write("a", "Math", day);
+  db.failNext();
+  await assert.rejects(write("b", "English", day));
+  assert.equal(await write("a", "Math", day), "skipped");
+  assert.equal(await write("b", "English", day), "sent");
+  assert.equal(db.rows.length, 2);
 });
