@@ -1,7 +1,19 @@
 import { supabase } from './supabase';
 
 type PushState = 'unsupported' | 'needs-home-screen' | 'off' | 'enabled' | 'denied';
-type PushApiResult<T> = { data: T | null; error: { message: string } | null };
+type PushApiError = { message: string; context?: unknown };
+type PushApiResult<T> = { data: T | null; error: PushApiError | null };
+
+function describeApiError(error: PushApiError): string {
+  const context = error.context;
+  if (context instanceof Response) return `${error.message} (HTTP ${context.status})`;
+  if (context && typeof context === 'object' && 'message' in context) {
+    const detail = String((context as { message: unknown }).message);
+    const name = 'name' in context ? String((context as { name: unknown }).name) : 'Error';
+    return `${error.message} (${name}: ${detail})`;
+  }
+  return error.message;
+}
 
 function decodeKey(value: string): ArrayBuffer {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
@@ -43,7 +55,8 @@ export function createClassWebPush() {
     if (permission !== 'granted') return false;
 
     const { data: keyResult, error: keyError } = await supabase.functions.invoke('class-push', { body: { action: 'public-key' } }) as PushApiResult<{ publicKey: string }>;
-    if (keyError || !keyResult?.publicKey) throw new Error(keyError?.message || 'Push key unavailable');
+    if (keyError) throw new Error(describeApiError(keyError));
+    if (!keyResult?.publicKey) throw new Error('Push public key unavailable');
     const sub = await (await registration()).pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: decodeKey(keyResult.publicKey),
@@ -53,7 +66,7 @@ export function createClassWebPush() {
     });
     if (error) {
       await sub.unsubscribe().catch(() => false);
-      throw new Error(error.message);
+      throw new Error(describeApiError(error));
     }
     return true;
   }
@@ -67,7 +80,7 @@ export function createClassWebPush() {
     const { error } = await supabase.functions.invoke('class-push', {
       body: { action: 'unsubscribe', endpoint },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(describeApiError(error));
   }
 
   return { state, enable, disable };
