@@ -257,6 +257,7 @@ export async function mountAgent(app: HTMLElement, signal: AbortSignal, userId: 
   const push = createClassWebPush();
   const pushStatus = app.querySelector<HTMLElement>("#push-status")!;
   const pushToggle = app.querySelector<HTMLButtonElement>("#toggle-push")!;
+  let pushError = "";
   const updatePushUI = async (): Promise<void> => {
     const state = await push.state();
     const labels = {
@@ -266,19 +267,22 @@ export async function mountAgent(app: HTMLElement, signal: AbortSignal, userId: 
       enabled: "Push ເປີດຢູ່",
       off: "Push ປິດຢູ່",
     };
-    pushStatus.textContent = labels[state];
+    pushStatus.textContent = pushError || labels[state];
     pushToggle.textContent = state === "enabled" ? "ປິດ Push" : "ເປີດ Push ເມື່ອປິດເວັບ";
     pushToggle.disabled = state === "unsupported" || state === "needs-home-screen" || state === "denied";
   };
   void updatePushUI();
   pushToggle.addEventListener("click", () => {
     pushToggle.disabled = true;
+    pushError = "ກຳລັງຕັ້ງຄ່າ Push…";
+    pushStatus.textContent = pushError;
     void (async () => {
       try {
         if (await push.state() === "enabled") await push.disable();
-        else await push.enable();
-      } catch {
-        pushStatus.textContent = "ຕັ້ງຄ່າ Push ບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່.";
+        else if (!await push.enable()) throw new Error("iPhone ຍັງບໍ່ໄດ້ອະນຸຍາດ Notification");
+        pushError = "";
+      } catch (error) {
+        pushError = `ຕັ້ງຄ່າ Push ບໍ່ສຳເລັດ: ${error instanceof Error ? error.message : String(error)}`;
       } finally {
         await updatePushUI();
       }
