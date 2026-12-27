@@ -5,6 +5,7 @@ import { loadHtmlTemplate } from "../load-html-template";
 import { loadInboxSnapshot, markReadAndRefresh } from "../inbox-view";
 import { startClassInboxRealtime } from "../class-inbox-realtime";
 import { createInboxNotifications, notificationEnvironment } from "../class-inbox-notifications";
+import { createClassWebPush } from "../class-web-push";
 import pageUrl from "./agent.html?url";
 
 interface InboxRow {
@@ -251,6 +252,36 @@ export async function mountAgent(app: HTMLElement, signal: AbortSignal, userId: 
       saveNotificationPreference(enabled);
       updateNotificationUI();
     });
+  });
+
+  const push = createClassWebPush();
+  const pushStatus = app.querySelector<HTMLElement>("#push-status")!;
+  const pushToggle = app.querySelector<HTMLButtonElement>("#toggle-push")!;
+  const updatePushUI = async (): Promise<void> => {
+    const state = await push.state();
+    const labels = {
+      unsupported: "Push ບໍ່ຮອງຮັບໃນ browser/ລຸ້ນນີ້",
+      denied: "ການແຈ້ງເຕືອນຖືກປະຕິເສດ",
+      enabled: "Push ເປີດຢູ່",
+      off: "Push ປິດຢູ່",
+    };
+    pushStatus.textContent = labels[state];
+    pushToggle.textContent = state === "enabled" ? "ປິດ Push" : "ເປີດ Push ເມື່ອປິດເວັບ";
+    pushToggle.disabled = state === "unsupported" || state === "denied";
+  };
+  void updatePushUI();
+  pushToggle.addEventListener("click", () => {
+    pushToggle.disabled = true;
+    void (async () => {
+      try {
+        if (await push.state() === "enabled") await push.disable();
+        else await push.enable();
+      } catch {
+        pushStatus.textContent = "ຕັ້ງຄ່າ Push ບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່.";
+      } finally {
+        await updatePushUI();
+      }
+    })();
   });
 
   const stopRealtime = startClassInboxRealtime(userId, {

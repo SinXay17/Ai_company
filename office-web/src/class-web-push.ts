@@ -1,0 +1,66 @@
+import { supabase } from './supabase';
+
+type PushState = 'unsupported' | 'off' | 'enabled' | 'denied';
+type PushApiResult<T> = { data: T | null; error: { message: string } | null };
+
+function decodeKey(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - base64.length % 4) % 4);
+  return Uint8Array.from(atob(padded), character => character.charCodeAt(0));
+}
+
+export function createClassWebPush() {
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+  async function registration(): Promise<ServiceWorkerRegistration> {
+    return navigator.serviceWorker.register('./sw.js', { scope: './' });
+  }
+
+  async function state(): Promise<PushState> {
+    if (!supported || !window.isSecureContext) return 'unsupported';
+    if (Notification.permission === 'denied') return 'denied';
+    try {
+      const sub = await (await registration()).pushManager.getSubscription();
+      return sub && Notification.permission === 'granted' ? 'enabled' : 'off';
+    } catch {
+      return 'unsupported';
+    }
+  }
+
+  async function enable(): Promise<boolean> {
+    if (!supported || !window.isSecureContext || Notification.permission === 'denied') return false;
+    const permission = Notification.permission === 'granted'
+      ? 'granted'
+      : await Notification.requestPermission();
+    if (permission !== 'granted') return false;
+
+    const { data: keyResult, error: keyError } = await supabase.functions.invoke('class-push', { body: { action: 'public-key' } }) as PushApiResult<{ publicKey: string }>;
+    if (keyError || !keyResult?.publicKey) throw new Error(keyError?.message || 'Push key unavailable');
+    const sub = await (await registration()).pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: decodeKey(keyResult.publicKey),
+    });
+    const { error } = await supabase.functions.invoke('class-push', {
+      body: { action: 'subscribe', subscription: sub.toJSON() },
+    });
+    if (error) {
+      await sub.unsubscribe().catch(() => false);
+      throw new Error(error.message);
+    }
+    return true;
+  }
+
+  async function disable(): Promise<void> {
+    if (!supported) return;
+    const sub = await (await registration()).pushManager.getSubscription();
+    if (!sub) return;
+    const endpoint = sub.endpoint;
+    await sub.unsubscribe();
+    const { error } = await supabase.functions.invoke('class-push', {
+      body: { action: 'unsubscribe', endpoint },
+    });
+    if (error) throw new Error(error.message);
+  }
+
+  return { state, enable, disable };
+}
