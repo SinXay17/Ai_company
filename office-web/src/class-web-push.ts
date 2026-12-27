@@ -3,10 +3,13 @@ import { supabase } from './supabase';
 type PushState = 'unsupported' | 'off' | 'enabled' | 'denied';
 type PushApiResult<T> = { data: T | null; error: { message: string } | null };
 
-function decodeKey(value: string): Uint8Array {
+function decodeKey(value: string): ArrayBuffer {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
   const padded = base64 + '='.repeat((4 - base64.length % 4) % 4);
-  return Uint8Array.from(atob(padded), character => character.charCodeAt(0));
+  const binary = atob(padded);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
 }
 
 export function createClassWebPush() {
