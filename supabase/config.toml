@@ -431,3 +431,13 @@ entrypoint = "./functions/class-chat/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/class-chat/*.html" ]
+[functions.class-scheduler]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/class-scheduler/index.ts"
+
+[functions.class-push]
+enabled = true
+verify_jwt = true
+import_map = "./functions/class-push/deno.json"
+entrypoint = "./functions/class-push/index.ts"

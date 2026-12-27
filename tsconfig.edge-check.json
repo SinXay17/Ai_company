@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "scripts/types/class-scheduler-edge.d.ts",
+    "supabase/functions/class-scheduler/scheduler.ts",
+    "supabase/functions/class-scheduler/index.ts",
+    "supabase/functions/class-scheduler/handler.ts"
+  ],
+  "exclude": ["node_modules", "office-web"]
+}

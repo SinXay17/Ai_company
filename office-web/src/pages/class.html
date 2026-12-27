@@ -8,12 +8,22 @@
     <form id="class-form">
       <p><label>ວິຊາ <input name="subject" required maxlength="200"></label></p>
       <p><label>ມື້ <select name="day" required id="class-day"></select></label></p>
-      <p><label>ເວລາເລີ່ມ <input name="start" type="time" required></label></p>
-      <p><label>ເວລາສິ້ນສຸດ <input name="end" type="time"></label></p>
+      <p><label>ເວລາເລີ່ມ <input name="start" type="text" inputmode="numeric" placeholder="08:30" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" required></label></p>
+      <p><label>ເວລາສິ້ນສຸດ <input name="end" type="text" inputmode="numeric" placeholder="11:30" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5"></label></p>
       <p><label>ຫ້ອງຮຽນ <input name="location" maxlength="200"></label></p>
       <div class="row"><button class="primary" type="submit">ບັນທຶກ</button><button class="pill" id="cancel-edit" type="button" hidden>ຍົກເລີກ</button></div>
     </form>
     <p id="class-message" role="status"></p>
+  </section>
+  <section class="card form page-section-spaced">
+    <h3>ແຈ້ງເຕືອນຕາຕະລາງຮຽນປະຈຳມື້</h3>
+    <p class="muted">ຕັ້ງເວລາແຈ້ງເຕືອນແບບ 24 ຊົ່ວໂມງ, ເຊັ່ນ 06:00 ຫຼື 13:00.</p>
+    <form id="class-reminder-form">
+      <p><label>ເວລາແຈ້ງເຕືອນ (HH:mm) <input id="class-reminder-time" name="reminder_time" type="text" inputmode="numeric" placeholder="06:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" value="06:00" required></label></p>
+      <p><label><input id="class-reminder-enabled" type="checkbox" checked> ເປີດແຈ້ງເຕືອນ</label></p>
+      <div class="row"><button class="primary" type="submit">ບັນທຶກເວລາແຈ້ງເຕືອນ</button></div>
+    </form>
+    <p id="class-reminder-message" role="status"></p>
   </section>
   <section id="class-list" class="page-section-spaced" aria-live="polite"></section>
   <template id="class-day-template"><section class="card class-day"><h3></h3></section></template>

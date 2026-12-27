@@ -23,6 +23,16 @@
     <span id="push-status" class="muted" role="status"></span>
     <button class="pill" id="toggle-push" type="button">ເປີດ Push ເມື່ອປິດເວັບ</button>
   </div>
+  <section class="card form page-section-spaced" aria-labelledby="reminder-title">
+    <h3 id="reminder-title">ເວລາ Push ແຈ້ງຕາຕະລາງຮຽນ</h3>
+    <p class="muted">ໃຊ້ເວລາ 24 ຊົ່ວໂມງ. ຕົວຢ່າງ 06:00 ຫຼື 13:00.</p>
+    <form id="agent-reminder-form">
+      <p><label>ແຈ້ງເວລາ (HH:mm) <input id="agent-reminder-time" type="text" inputmode="numeric" placeholder="06:00" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" maxlength="5" value="06:00" required></label></p>
+      <p><label><input id="agent-reminder-enabled" type="checkbox" checked> ເປີດແຈ້ງເຕືອນປະຈຳມື້</label></p>
+      <button class="primary" type="submit">ບັນທຶກເວລາ</button>
+    </form>
+    <p id="agent-reminder-message" class="muted" role="status"></p>
+  </section>
   <section class="card" id="list"><p class="muted">ກຳລັງໂຫຼດ…</p></section>
   <p id="err" class="err" role="alert"></p>
   <template id="inbox-row-template">

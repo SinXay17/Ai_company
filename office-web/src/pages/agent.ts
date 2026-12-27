@@ -296,6 +296,44 @@ export async function mountAgent(app: HTMLElement, signal: AbortSignal, userId: 
     })();
   });
 
+  const reminderForm = app.querySelector<HTMLFormElement>("#agent-reminder-form")!;
+  const reminderTime = app.querySelector<HTMLInputElement>("#agent-reminder-time")!;
+  const reminderEnabled = app.querySelector<HTMLInputElement>("#agent-reminder-enabled")!;
+  const reminderMessage = app.querySelector<HTMLElement>("#agent-reminder-message")!;
+  const { data: reminderSetting, error: reminderLoadError } = await supabase.from("class_reminder_settings")
+    .select("reminder_time, enabled").eq("user_id", userId).maybeSingle();
+  if (reminderLoadError) {
+    reminderMessage.textContent = `ໂຫຼດຄ່າ Push ບໍ່ສຳເລັດ: ${reminderLoadError.message}`;
+  } else if (reminderSetting) {
+    reminderTime.value = String(reminderSetting.reminder_time).slice(0, 5);
+    reminderEnabled.checked = Boolean(reminderSetting.enabled);
+  } else {
+    const { error } = await supabase.from("class_reminder_settings").insert({
+      user_id: userId, reminder_time: "06:00", enabled: true,
+    });
+    if (error) reminderMessage.textContent = `ສ້າງຄ່າ Push ເລີ່ມຕົ້ນບໍ່ສຳເລັດ: ${error.message}`;
+  }
+  reminderForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const time = reminderTime.value.trim();
+    if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) {
+      reminderMessage.textContent = "ໃສ່ເວລາແບບ 24 ຊົ່ວໂມງ, ເຊັ່ນ 06:00";
+      return;
+    }
+    const button = reminderForm.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    button.disabled = true;
+    void (async () => {
+      try {
+        const { error } = await supabase.from("class_reminder_settings").upsert({
+          user_id: userId, reminder_time: time, enabled: reminderEnabled.checked,
+        });
+        reminderMessage.textContent = error
+          ? `ບັນທຶກບໍ່ສຳເລັດ: ${error.message}`
+          : `ບັນທຶກແລ້ວ. Push ຈະແຈ້ງເວລາ ${time}`;
+      } finally { button.disabled = false; }
+    })();
+  });
+
   const stopRealtime = startClassInboxRealtime(userId, {
     connect: (id, onInsert, onStatus) => {
       const channel = supabase.channel(`class-inbox-${id}-${++inboxChannelSequence}`)
