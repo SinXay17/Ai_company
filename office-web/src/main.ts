@@ -8,10 +8,15 @@ import { mountLogin } from "./pages/login";
 import { mountAgent } from "./pages/agent";
 
 const app = document.getElementById("app");
+let routeController: AbortController | undefined;
 
 async function route(): Promise<void> {
   if (!app) return;
+  routeController?.abort();
+  const controller = new AbortController();
+  routeController = controller;
   const session = await getSession();
+  if (controller.signal.aborted) return;
   const path = location.hash.replace(/^#/, "") || "/";
 
   // ໜ້າ log ເປັນສາທາລະນະ (ຂໍ້ມູນຢູ່ໃນ log.json ຢູ່ແລ້ວ)
@@ -25,7 +30,7 @@ async function route(): Promise<void> {
     return;
   }
   if (path === "/agent/class") {
-    await mountAgent(app);
+    await mountAgent(app, controller.signal, session.user.id);
     return;
   }
   if (path === "/class") {
@@ -36,5 +41,9 @@ async function route(): Promise<void> {
 }
 
 window.addEventListener("hashchange", () => void route());
-onAuthChange(() => void route());
+onAuthChange(() => {
+  routeController?.abort();
+  // Run outside the auth callback so session operations can finish.
+  setTimeout(() => void route(), 0);
+});
 void route();

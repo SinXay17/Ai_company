@@ -227,6 +227,11 @@ code {
   gap: 6px
 }
 
+.inbox-new[hidden],
+.inbox-actions [hidden] {
+  display: none;
+}
+
 .badge.ok {
   color: var(--ok);
   background: var(--ok-bg);

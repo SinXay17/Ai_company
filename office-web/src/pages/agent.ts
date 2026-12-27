@@ -2,6 +2,9 @@ import { supabase } from "../supabase";
 import { resolveChat, createConfirmation } from "../class-chat-flow";
 import { askClassChat, type Proposal } from "../class-chat-client";
 import { loadHtmlTemplate } from "../load-html-template";
+import { loadInboxSnapshot, markReadAndRefresh } from "../inbox-view";
+import { startClassInboxRealtime } from "../class-inbox-realtime";
+import { createInboxNotifications, notificationEnvironment } from "../class-inbox-notifications";
 import pageUrl from "./agent.html?url";
 
 interface InboxRow {
@@ -15,6 +18,15 @@ interface InboxRow {
 
 // agent ທີ່ໜ້ານີ້ສະແດງລາຍງານ (ຕ້ອງກົງກັບຄໍລຳ agent ໃນຕາຕະລາງ inbox)
 const AGENT_ID = "class-agent";
+let inboxChannelSequence = 0;
+const notificationPreference = "class-inbox-notifications";
+function readNotificationPreference(): boolean {
+  try { return localStorage.getItem(notificationPreference) === "on"; } catch { return false; }
+}
+const notifications = createInboxNotifications(notificationEnvironment(), readNotificationPreference());
+function saveNotificationPreference(enabled: boolean): void {
+  try { localStorage.setItem(notificationPreference, enabled ? "on" : "off"); } catch { /* Session preference still works. */ }
+}
 const TZ = "Asia/Vientiane";
 const DAYS = ["", "ຈັນ", "ອັງຄານ", "ພຸດ", "ພະຫັດ", "ສຸກ", "ເສົາ", "ອາທິດ"];
 
@@ -116,15 +128,27 @@ async function applyProposal(p: Proposal): Promise<string | null> {
   return "ບໍ່ຮູ້ວິທີບັນທຶກຄຳຂໍນີ້";
 }
 
-async function loadRows(): Promise<InboxRow[]> {
-  const { data, error } = await supabase
-    .from("inbox")
-    .select("id, agent, title, body, read_at, created_at")
-    .eq("agent", AGENT_ID)
-    .order("created_at", { ascending: false })
-    .limit(50);
-  if (error) throw new Error(error.message);
-  return data as InboxRow[];
+async function currentUserId(): Promise<string> {
+  const { data, error } = await supabase.auth.getSession();
+  if (error || !data.session?.user.id) throw new Error("ກະລຸນາເຂົ້າສູ່ລະບົບອີກຄັ້ງ");
+  return data.session.user.id;
+}
+
+async function loadRows(): Promise<{ rows: InboxRow[]; unread: number }> {
+  const userId = await currentUserId();
+  return loadInboxSnapshot(async () => {
+    const { data, error } = await supabase.from("inbox")
+      .select("id, agent, title, body, read_at, created_at")
+      .eq("user_id", userId).eq("agent", AGENT_ID)
+      .order("created_at", { ascending: false }).order("id", { ascending: false }).limit(50);
+    if (error) throw new Error("ໂຫຼດ Inbox ບໍ່ສຳເລັດ");
+    return (data ?? []) as InboxRow[];
+  }, async () => {
+    const { count, error } = await supabase.from("inbox").select("id", { count: "exact", head: true })
+      .eq("user_id", userId).eq("agent", AGENT_ID).is("read_at", null);
+    if (error) throw new Error("ໂຫຼດ Inbox ບໍ່ສຳເລັດ");
+    return count ?? 0;
+  });
 }
 
 function renderRows(list: HTMLElement, rows: InboxRow[], template: HTMLTemplateElement): void {
@@ -154,8 +178,10 @@ function renderRows(list: HTMLElement, rows: InboxRow[], template: HTMLTemplateE
   }
 }
 
-export async function mountAgent(app: HTMLElement): Promise<void> {
-  app.innerHTML = await loadHtmlTemplate(pageUrl);
+export async function mountAgent(app: HTMLElement, signal: AbortSignal, userId: string): Promise<void> {
+  const html = await loadHtmlTemplate(pageUrl);
+  if (signal.aborted) return;
+  app.innerHTML = html;
 
   const list = app.querySelector<HTMLElement>("#list");
   const err = app.querySelector<HTMLElement>("#err");
@@ -167,16 +193,91 @@ export async function mountAgent(app: HTMLElement): Promise<void> {
   const proposalTemplate = app.querySelector<HTMLTemplateElement>("#proposal-template");
   if (!list || !err || !chat || !send || !chatMsg || !proposalBox || !inboxTemplate || !proposalTemplate) return;
 
+  const unreadCount = app.querySelector<HTMLElement>("#unread-count")!;
+  const refreshButton = app.querySelector<HTMLButtonElement>("#refresh-inbox")!;
+  let refreshVersion = 0;
   const refresh = async (): Promise<void> => {
+    if (signal.aborted) return;
+    const version = ++refreshVersion;
+    refreshButton.disabled = true;
+    unreadCount.textContent = "…";
+    const loading = document.createElement("p");
+    loading.className = "muted";
+    loading.textContent = "ກຳລັງໂຫຼດ…";
+    list.replaceChildren(loading);
     try {
-      renderRows(list, await loadRows(), inboxTemplate);
-    } catch (e) {
+      const { rows, unread } = await loadRows();
+      if (signal.aborted || version !== refreshVersion) return;
+      renderRows(list, rows, inboxTemplate);
+      unreadCount.textContent = String(unread);
+    } catch {
+      if (signal.aborted || version !== refreshVersion) return;
       const error = document.createElement("p");
       error.className = "err";
-      error.textContent = `ໂຫຼດບໍ່ໄດ້: ${e instanceof Error ? e.message : String(e)}`;
+      error.textContent = "ໂຫຼດ Inbox ບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່.";
       list.replaceChildren(error);
+      unreadCount.textContent = "—";
+    } finally {
+      if (version === refreshVersion) refreshButton.disabled = false;
     }
   };
+  refreshButton.addEventListener("click", () => void refresh());
+
+  const realtimeStatus = app.querySelector<HTMLElement>("#realtime-status")!;
+  const notificationStatus = app.querySelector<HTMLElement>("#notification-status")!;
+  const toggle = app.querySelector<HTMLButtonElement>("#toggle-notifications")!;
+  const updateNotificationUI = (): void => {
+    const state = notifications.state();
+    const labels = {
+      unsupported: "ເບຣົາເຊີນີ້ບໍ່ຮອງຮັບການແຈ້ງເຕືອນ",
+      denied: "ການແຈ້ງເຕືອນຖືກປະຕິເສດໃນເບຣົາເຊີ",
+      enabled: "ການແຈ້ງເຕືອນເປີດຢູ່",
+      off: "ການແຈ້ງເຕືອນປິດຢູ່",
+    };
+    notificationStatus.textContent = labels[state];
+    toggle.textContent = state === "enabled" ? "ປິດການແຈ້ງເຕືອນ" : "ເປີດການແຈ້ງເຕືອນ";
+    toggle.disabled = state === "unsupported" || state === "denied";
+  };
+  updateNotificationUI();
+  toggle.addEventListener("click", () => {
+    if (notifications.state() === "enabled") {
+      notifications.disable();
+      saveNotificationPreference(false);
+      updateNotificationUI();
+      return;
+    }
+    toggle.disabled = true;
+    void notifications.enable().then(enabled => {
+      saveNotificationPreference(enabled);
+      updateNotificationUI();
+    });
+  });
+
+  const stopRealtime = startClassInboxRealtime(userId, {
+    connect: (id, onInsert, onStatus) => {
+      const channel = supabase.channel(`class-inbox-${id}-${++inboxChannelSequence}`)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "inbox", filter: `user_id=eq.${id}` },
+          payload => onInsert(payload.new))
+        .subscribe(status => onStatus(status));
+      return { close: () => { void supabase.removeChannel(channel); } };
+    },
+    refresh,
+    notify: id => notifications.show(userId, id),
+    status: status => {
+      const labels = {
+        connecting: "Realtime ກຳລັງເຊື່ອມຕໍ່…",
+        connected: "Realtime ເຊື່ອມຕໍ່ແລ້ວ",
+        disconnected: "Realtime ຂາດການເຊື່ອມຕໍ່ ກຳລັງລອງໃໝ່…",
+      };
+      realtimeStatus.textContent = labels[status];
+    },
+    schedule: callback => {
+      const timer = window.setTimeout(callback, 5000);
+      return () => window.clearTimeout(timer);
+    },
+  });
+  signal.addEventListener("abort", stopRealtime, { once: true });
+  if (signal.aborted) stopRealtime();
 
   // Confirm card: shows what will be saved (with code-computed weekdays) and waits for the student.
   const showCard = (p: Proposal): void => {
@@ -257,16 +358,24 @@ export async function mountAgent(app: HTMLElement): Promise<void> {
   });
 
   list.addEventListener("click", (e) => {
-    const id = (e.target as HTMLElement).closest<HTMLElement>(".read")?.dataset["id"];
-    if (!id) return;
+    const button = (e.target as HTMLElement).closest<HTMLButtonElement>(".read");
+    const id = button?.dataset["id"];
+    if (!id || !button || button.disabled) return;
+    button.disabled = true;
     void (async () => {
       err.textContent = "";
-      const { error } = await supabase
-        .from("inbox")
-        .update({ read_at: new Date().toISOString() })
-        .eq("id", id);
-      if (error) err.textContent = error.message;
-      await refresh();
+      try {
+        await markReadAndRefresh(async () => {
+          const userId = await currentUserId();
+          const { error } = await supabase.from("inbox")
+            .update({ read_at: new Date().toISOString() })
+            .eq("id", id).eq("user_id", userId).eq("agent", AGENT_ID);
+          if (error) throw error;
+        }, refresh);
+      } catch {
+        err.textContent = "ໝາຍວ່າອ່ານແລ້ວບໍ່ສຳເລັດ. ກະລຸນາລອງໃໝ່.";
+        button.disabled = false;
+      }
     })();
   });
 

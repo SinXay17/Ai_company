@@ -12,6 +12,15 @@
     <p id="chat-msg" class="muted"></p>
     <div id="proposal"></div>
   </section>
+  <div class="between page-section-spaced">
+    <h2>Inbox <span class="badge ok" aria-live="polite" id="unread-count">…</span> ຍັງບໍ່ອ່ານ</h2>
+    <button class="pill" id="refresh-inbox" type="button">ໂຫຼດໃໝ່</button>
+  </div>
+  <div class="row">
+    <span id="realtime-status" class="muted" role="status"></span>
+    <span id="notification-status" class="muted" role="status"></span>
+    <button class="pill" id="toggle-notifications" type="button">ເປີດການແຈ້ງເຕືອນ</button>
+  </div>
   <section class="card" id="list"><p class="muted">ກຳລັງໂຫຼດ…</p></section>
   <p id="err" class="err" role="alert"></p>
   <template id="inbox-row-template">
