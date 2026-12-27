@@ -116,9 +116,8 @@ function formatLine(ticker: string, current: number, previous: number | undefine
 
   const difference = current - previous;
   const percent = (difference / previous) * 100;
-  const arrow = difference >= 0 ? "📈" : "📉";
   const sign = difference >= 0 ? "+" : "";
-  return `${ticker}: ${price} (${sign}${percent.toFixed(2)}% ຈາກມື້ວານ) ${arrow}`;
+  return `${ticker}: ${price} (${sign}${percent.toFixed(2)}% ຈາກມື້ວານ)`;
 }
 
 async function main(): Promise<void> {
@@ -141,7 +140,7 @@ async function main(): Promise<void> {
       newPrices[ticker] = current;
     }
 
-    const message = `📊 ສະຫຼຸບຫຸ້ນປະຈຳວັນນີ້\n${lines.join("\n")}`;
+    const message = `ສະຫຼຸບຫຸ້ນປະຈຳວັນນີ້\n${lines.join("\n")}`;
     await sendToDiscord(message);
     savePrices(newPrices);
 

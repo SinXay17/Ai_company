@@ -1,40 +1,41 @@
 import { signOut } from "../auth";
+import { loadHtmlTemplate } from "../load-html-template";
+import pageUrl from "./home.html?url";
 
 interface AiCard {
   id: string;
-  emoji: string;
   name: string;
   desc: string;
   href: string | null;
 }
 
 const CARDS: AiCard[] = [
-  { id: "class_ai", emoji: "📚", name: "class_ai", desc: "ຜູ້ຊ່ວຍຕາຕະລາງຮຽນ", href: "#/agent/class" },
-  { id: "stock_ai", emoji: "📈", name: "stock_ai", desc: "ຜູ້ຊ່ວຍຕິດຕາມຫຸ້ນ (ໄວໆນີ້)", href: null },
+  { id: "class_ai", name: "ຜູ້ຊ່ວຍຕາຕະລາງຮຽນ", desc: "ຈັດການຄາບຮຽນ ແລະບັນທຶກການບ້ານ", href: "#/agent/class" },
+  { id: "stock_ai", name: "ຜູ້ຊ່ວຍຕິດຕາມລາຄາຫຸ້ນ", desc: "ສະຫຼຸບຂໍ້ມູນຕະຫຼາດ (ໄວໆນີ້)", href: null },
 ];
 
-export function mountHome(app: HTMLElement): void {
-  const cards = CARDS.map((c) => {
-    const inner = `<div class="avatar">${c.emoji}</div>
-      <div><h3>${c.name}</h3><p class="muted">${c.desc}</p></div>`;
-    return c.href
-      ? `<a class="card agent clickable" href="${c.href}">${inner}</a>`
-      : `<article class="card agent disabled">${inner}</article>`;
-  }).join("");
+export async function mountHome(app: HTMLElement): Promise<void> {
+  app.innerHTML = await loadHtmlTemplate(pageUrl);
+  const cards = app.querySelector<HTMLElement>("#agent-cards");
+  const template = app.querySelector<HTMLTemplateElement>("#agent-card-template");
+  if (!cards || !template) return;
 
-  app.innerHTML = `<main class="wrap">
-    <header class="top">
-      <div>
-        <h1>AI Company</h1>
-        <p class="muted">ເລືອກພະນັກງານ AI</p>
-      </div>
-      <div class="row">
-        <a class="pill" href="#/log">📋 ບັນທຶກການເຮັດວຽກ</a>
-        <button id="out" class="pill">ອອກຈາກລະບົບ</button>
-      </div>
-    </header>
-    <section class="grid">${cards}</section>
-  </main>`;
+  for (const card of CARDS) {
+    const item = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    item.classList.toggle("disabled", card.href === null);
+    item.classList.toggle("clickable", card.href !== null);
+    item.querySelector("h3")!.textContent = card.name;
+    item.querySelector(".muted")!.textContent = card.desc;
+    if (card.href !== null) {
+      const link = document.createElement("a");
+      link.className = item.className;
+      link.href = card.href;
+      for (const child of [...item.children]) link.append(child);
+      cards.append(link);
+    } else {
+      cards.append(item);
+    }
+  }
 
   app.querySelector<HTMLButtonElement>("#out")?.addEventListener("click", () => {
     void signOut();

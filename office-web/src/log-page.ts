@@ -1,5 +1,7 @@
 /// <reference types="vite/client" />
 import type { Agent, LogRow, RunStatus } from "./types";
+import { loadHtmlTemplate } from "./load-html-template";
+import pageUrl from "./log-page.html?url";
 
 type Filter = "ALL" | RunStatus;
 
@@ -7,8 +9,6 @@ const BASE = import.meta.env.BASE_URL;
 const TZ = "Asia/Vientiane";
 const state = { agents: [] as Agent[], rows: [] as LogRow[], filter: "ALL" as Filter, q: "" };
 
-const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ESC[c] ?? c);
 const today = (): string => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 
 async function load<T>(file: string): Promise<T> {
@@ -17,50 +17,62 @@ async function load<T>(file: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-const badge = (s: RunStatus): string => `<span class="badge ${s === "SUCCESS" ? "ok" : "bad"}">${s}</span>`;
-
-function statCard(label: string, value: string, hint: string): string {
-  return `<div class="card stat"><p class="label">${label}</p><p class="num">${value}</p><p class="muted">${hint}</p></div>`;
+function badge(status: RunStatus): HTMLSpanElement {
+  const element = document.createElement("span");
+  element.className = `badge ${status === "SUCCESS" ? "ok" : "bad"}`;
+  element.textContent = status === "SUCCESS" ? "ສໍາເລັດ" : "ລົ້ມເຫຼວ";
+  return element;
 }
 
-function agentCard(a: Agent): string {
-  const last = state.rows.find((r) => r.agent === a.id);
-  const failed = last?.status === "FAILURE";
-  return `<article class="card agent${failed ? " failed" : ""}">
-    <div class="agent-head">
-      <div class="avatar">${esc(a.emoji)}</div>
-      <div><h3>${esc(a.name)}</h3><p class="muted">${esc(a.role)}</p></div>
-    </div>
-    <div class="chips"><span class="chip">⏰ ${esc(a.schedule)}</span></div>
-    <div class="between">${last ? badge(last.status) : `<span class="badge idle">NO RUNS</span>`}
-      <span class="mono muted">${last ? esc(last.timestamp) : "—"}</span></div>
-    <div class="preview${failed ? " bad" : ""}">${last ? esc(last.message) : "Waiting for the first run"}</div>
-  </article>`;
+function renderAgentCard(agent: Agent, template: HTMLTemplateElement): HTMLElement {
+  const card = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+  const last = state.rows.find((row) => row.agent === agent.id);
+  card.classList.toggle("failed", last?.status === "FAILURE");
+  card.querySelector(".agent-name")!.textContent = agent.name;
+  card.querySelector(".agent-role")!.textContent = agent.role;
+  card.querySelector(".agent-schedule")!.textContent = agent.schedule;
+  const status = card.querySelector<HTMLElement>(".agent-status")!;
+  if (last) {
+    status.replaceWith(badge(last.status));
+  } else {
+    status.className = "badge idle agent-status";
+    status.textContent = "ຍັງບໍ່ມີການເຮັດວຽກ";
+  }
+  card.querySelector(".agent-timestamp")!.textContent = last?.timestamp ?? "—";
+  const message = card.querySelector<HTMLElement>(".agent-message")!;
+  message.textContent = last?.message ?? "ລໍຖ້າການເຮັດວຽກຄັ້ງທໍາອິດ";
+  message.classList.toggle("bad", last?.status === "FAILURE");
+  return card;
 }
 
-function feedHtml(): string {
+function renderFeed(feed: HTMLElement, template: HTMLTemplateElement): void {
   const q = state.q.trim().toLowerCase();
   const list = state.rows.filter(
     (r) => (state.filter === "ALL" || r.status === state.filter) && (!q || `${r.agent} ${r.message}`.toLowerCase().includes(q)),
   );
+  feed.replaceChildren();
   if (list.length === 0) {
-    return `<div class="empty"><p class="emoji">📭</p><p>No activity to show yet.</p></div>`;
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    const message = document.createElement("p");
+    message.textContent = "ຍັງບໍ່ມີກິດຈະກໍາໃຫ້ສະແດງ.";
+    empty.append(message);
+    feed.append(empty);
+    return;
   }
-  return list
-    .map((r) => {
-      const emoji = state.agents.find((a) => a.id === r.agent)?.emoji ?? "🤖";
-      return `<div class="feed-row${r.status === "FAILURE" ? " failed" : ""}" role="button" tabindex="0">
-        <span class="mini">${esc(emoji)}</span>
-        <span class="mono muted">${esc(r.timestamp)}</span>
-        <strong>${esc(r.agent)}</strong>
-        <span class="msg">${esc(r.message)}</span>
-        ${badge(r.status)}
-      </div>`;
-    })
-    .join("");
+  for (const row of list) {
+    const item = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    item.classList.toggle("failed", row.status === "FAILURE");
+    item.querySelector(".feed-time")!.textContent = row.timestamp;
+    item.querySelector(".feed-agent")!.textContent = row.agent;
+    item.querySelector(".feed-message")!.textContent = row.message;
+    item.querySelector(".feed-status")!.replaceWith(badge(row.status));
+    feed.append(item);
+  }
 }
 
-function render(app: HTMLElement): void {
+async function render(app: HTMLElement): Promise<void> {
+  app.innerHTML = await loadHtmlTemplate(pageUrl);
   const t = today();
   const rows = state.rows;
   const ok = rows.filter((r) => r.status === "SUCCESS").length;
@@ -69,59 +81,43 @@ function render(app: HTMLElement): void {
   const failToday = rows.filter((r) => r.timestamp.startsWith(t) && r.status === "FAILURE").length;
   const open = Math.max(0, 1);
 
-  app.innerHTML = `<main class="wrap">
-    <header class="top">
-      <div>
-        <h1>AI Company – Virtual Office</h1>
-        <p class="muted">Automated employee operations &amp; Discord dispatcher</p>
-      </div>
-      <p class="mono muted pill">Last run: ${esc(rows[0]?.timestamp ?? "—")} (${TZ})</p>
-      <a class="back" href="#/">← ກັບໜ້າຫຼັກ</a>
-    </header>
-
-    <section class="stats">
-      ${statCard("Total employees", String(state.agents.length), `${open} open desk`)}
-      ${statCard("Runs today", String(runsToday), "Logged in the Sheet")}
-      ${statCard("Success rate", rate, "All logged runs")}
-      ${statCard("Failures today", String(failToday), failToday ? "Check the log below" : "All clear")}
-    </section>
-
-    <h2>Employees <span class="muted">/ ພະນັກງານ</span></h2>
-    <section class="grid">
-      ${state.agents.map(agentCard).join("")}
-      <article class="card vacancy"><p class="plus">+</p><h3>Vacant desk</h3>
-        <p class="muted">Add an entry to <code>public/data/agents.json</code> to hire a new AI employee.</p></article>
-    </section>
-
-    <section class="card feed-box">
-      <div class="feed-head">
-        <h2>Activity feed <span class="muted">/ ບັນທຶກການເຮັດວຽກ</span></h2>
-        <input id="q" type="search" placeholder="Search logs…" />
-        <div class="seg" id="seg">
-          <button data-f="ALL" class="on">All</button>
-          <button data-f="SUCCESS">Success</button>
-          <button data-f="FAILURE">Failed</button>
-        </div>
-      </div>
-      <div id="feed">${feedHtml()}</div>
-    </section>
-  </main>`;
-
+  app.querySelector("#last-run")!.textContent = `ເຮັດວຽກລ່າສຸດ: ${rows[0]?.timestamp ?? "—"} (${TZ})`;
+  const statTemplate = app.querySelector<HTMLTemplateElement>("#stat-template")!;
+  const stats = app.querySelector<HTMLElement>("#stats")!;
+  const statValues: [string, string, string][] = [
+    ["ພະນັກງານທັງໝົດ", String(state.agents.length), `${open} ໂຕະວ່າງ`],
+    ["ຈໍານວນວຽກມື້ນີ້", String(runsToday), "ບັນທຶກໄວ້ໃນ Google Sheets"],
+    ["ອັດຕາສໍາເລັດ", rate, "ທຸກລາຍການທີ່ບັນທຶກໄວ້"],
+    ["ວຽກລົ້ມເຫຼວມື້ນີ້", String(failToday), failToday ? "ກວດເບິ່ງບັນທຶກດ້ານລຸ່ມ" : "ທຸກຢ່າງປົກກະຕິ"],
+  ];
+  for (const [label, value, hint] of statValues) {
+    const card = statTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    card.querySelector(".label")!.textContent = label;
+    card.querySelector(".num")!.textContent = value;
+    card.querySelector(".stat-hint")!.textContent = hint;
+    stats.append(card);
+  }
+  const agents = app.querySelector<HTMLElement>("#agents")!;
+  const agentTemplate = app.querySelector<HTMLTemplateElement>("#log-agent-template")!;
+  state.agents.forEach((agent) => agents.append(renderAgentCard(agent, agentTemplate)));
+  agents.append(app.querySelector<HTMLTemplateElement>("#vacancy-template")!.content.firstElementChild!.cloneNode(true));
   const feed = app.querySelector<HTMLElement>("#feed");
+  const feedTemplate = app.querySelector<HTMLTemplateElement>("#feed-row-template");
   const seg = app.querySelector<HTMLElement>("#seg");
   const q = app.querySelector<HTMLInputElement>("#q");
-  if (!feed || !seg || !q) return;
+  if (!feed || !feedTemplate || !seg || !q) return;
+  renderFeed(feed, feedTemplate);
 
   q.addEventListener("input", () => {
     state.q = q.value;
-    feed.innerHTML = feedHtml();
+    renderFeed(feed, feedTemplate);
   });
   seg.addEventListener("click", (e) => {
     const f = (e.target as HTMLElement).dataset["f"] as Filter | undefined;
     if (!f) return;
     state.filter = f;
     seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset["f"] === f));
-    feed.innerHTML = feedHtml();
+    renderFeed(feed, feedTemplate);
   });
   feed.addEventListener("click", (e) => {
     (e.target as HTMLElement).closest(".feed-row")?.classList.toggle("open");
@@ -135,6 +131,9 @@ export async function mountLogPage(app: HTMLElement): Promise<void> {
     state.rows = [...rows].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
     render(app);
   } catch (e) {
-    app.innerHTML = `<p class="empty">Could not load data: ${esc(String(e))}</p>`;
+    const message = document.createElement("p");
+    message.className = "empty";
+    message.textContent = `ບໍ່ສາມາດໂຫຼດຂໍ້ມູນໄດ້: ${String(e)}`;
+    app.replaceChildren(message);
   }
 }

@@ -1,6 +1,8 @@
 import { supabase } from "../supabase";
-import { parseNote } from "../note-parser";
+import { resolveChat, createConfirmation } from "../class-chat-flow";
 import { askClassChat, type Proposal } from "../class-chat-client";
+import { loadHtmlTemplate } from "../load-html-template";
+import pageUrl from "./agent.html?url";
 
 interface InboxRow {
   id: string;
@@ -16,8 +18,6 @@ const AGENT_ID = "class-agent";
 const TZ = "Asia/Vientiane";
 const DAYS = ["", "ຈັນ", "ອັງຄານ", "ພຸດ", "ພະຫັດ", "ສຸກ", "ເສົາ", "ອາທິດ"];
 
-const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ESC[c] ?? c);
 const fmt = (iso: string): string => new Date(iso).toLocaleString("sv-SE", { timeZone: TZ });
 
 // "2026-12-28" -> "2026-12-28 (ຈັນ)". The weekday is computed by code, never by the AI.
@@ -42,6 +42,8 @@ function describeProposal(p: Proposal): string {
     const to = DAYS[p.to_day_of_week ?? 0] ?? "";
     return `ຍ້າຍ ${p.subject ?? ""} ຖາວອນ ຈາກມື້${from} ໄປມື້${to}`;
   }
+  if (p.intent === "homework") return `ບັນທຶກການບ້ານ: ${p.message}`;
+  if (p.intent === "note") return `ບັນທຶກໝາຍເຫດ: ${p.message}`;
   return p.message;
 }
 
@@ -67,22 +69,30 @@ function isActionable(p: Proposal): boolean {
 function explain(error: { code?: string; message: string } | null): string | null {
   if (!error) return null;
   if (error.code === "23505") return "ມີບັນທຶກນີ້ແລ້ວ";
-  return error.message;
+  if (error.code === "23502") return "ຂາດຂໍ້ມູນທີ່ຈຳເປັນ (23502)";
+  if (error.code === "23514") return "ຂໍ້ມູນບໍ່ກົງກັບຂໍ້ກຳນົດ (23514)";
+  return error.code ? `ບັນທຶກບໍ່ສຳເລັດ (${error.code})` : "ບັນທຶກບໍ່ສຳເລັດ. ກະລຸນາກວດການເຊື່ອມຕໍ່.";
 }
+
+class SaveProblem extends Error {}
 
 // The logged-in user writes the DB (RLS applies). The AI never writes anything.
 async function applyProposal(p: Proposal): Promise<string | null> {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  const userId = sessionData.session?.user.id;
+  if (sessionError || !userId) return "ກະລຸນາເຂົ້າສູ່ລະບົບອີກຄັ້ງ";
+
   if (p.intent === "cancel" && p.subject && p.date) {
     const { error } = await supabase
       .from("class_overrides")
-      .insert({ subject: p.subject, action: "cancel", original_date: p.date });
+      .insert({ user_id: userId, subject: p.subject, action: "cancel", original_date: p.date });
     return explain(error);
   }
 
   if (p.intent === "move" && p.scope === "once" && p.subject && p.date && p.to_date) {
     const { error } = await supabase
       .from("class_overrides")
-      .insert({ subject: p.subject, action: "move", original_date: p.date, new_date: p.to_date });
+      .insert({ user_id: userId, subject: p.subject, action: "move", original_date: p.date, new_date: p.to_date });
     return explain(error);
   }
 
@@ -93,13 +103,13 @@ async function applyProposal(p: Proposal): Promise<string | null> {
       .eq("subject", p.subject)
       .eq("day_of_week", p.from_day_of_week)
       .select("id");
-    if (error) return error.message;
+    if (error) return explain(error);
     if (!data || data.length === 0) return "ບໍ່ພົບຄາບຮຽນທີ່ຈະຍ້າຍ";
     return null;
   }
 
   if ((p.intent === "homework" || p.intent === "note") && p.message) {
-    const { error } = await supabase.from("class_notes").insert({ kind: p.intent, content: p.message });
+    const { error } = await supabase.from("class_notes").insert({ user_id: userId, kind: p.intent, content: p.message });
     return explain(error);
   }
 
@@ -117,49 +127,35 @@ async function loadRows(): Promise<InboxRow[]> {
   return data as InboxRow[];
 }
 
-function listHtml(rows: InboxRow[]): string {
+function renderRows(list: HTMLElement, rows: InboxRow[], template: HTMLTemplateElement): void {
+  list.replaceChildren();
   if (rows.length === 0) {
-    return `<div class="empty"><p class="emoji">📭</p><p>ຍັງບໍ່ມີລາຍງານ</p></div>`;
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    const message = document.createElement("p");
+    message.textContent = "ຍັງບໍ່ມີລາຍງານ";
+    empty.append(message);
+    list.append(empty);
+    return;
   }
-  return rows
-    .map((r) => {
-      const unread = r.read_at === null;
-      const mark = unread ? `<button class="pill read" data-id="${r.id}">ໝາຍວ່າອ່ານແລ້ວ</button>` : "";
-      const body = r.body ? `<p style="white-space:pre-wrap;margin-top:8px">${esc(r.body)}</p>` : "";
-      return `<div class="day">
-        <div class="between">
-          <h3>${esc(r.title)}</h3>
-          ${unread ? `<span class="badge ok">ໃໝ່</span>` : ""}
-        </div>
-        <p class="mono muted">${esc(fmt(r.created_at))}</p>
-        ${body}
-        <div class="row" style="margin-top:8px">${mark}</div>
-      </div>`;
-    })
-    .join("");
+  for (const row of rows) {
+    const item = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    const unread = row.read_at === null;
+    item.querySelector(".inbox-title")!.textContent = row.title;
+    item.querySelector(".inbox-time")!.textContent = fmt(row.created_at);
+    item.querySelector<HTMLElement>(".inbox-new")!.hidden = !unread;
+    const body = item.querySelector<HTMLElement>(".inbox-body")!;
+    body.textContent = row.body ?? "";
+    body.hidden = !row.body;
+    const mark = item.querySelector<HTMLButtonElement>(".read")!;
+    mark.dataset["id"] = row.id;
+    mark.hidden = !unread;
+    list.append(item);
+  }
 }
 
 export async function mountAgent(app: HTMLElement): Promise<void> {
-  app.innerHTML = `<main class="wrap">
-    <header class="top">
-      <div><h1>class_ai</h1><p class="muted">ລາຍງານຈາກຜູ້ຊ່ວຍຕາຕະລາງຮຽນ</p></div>
-      <div class="row">
-        <a class="pill" href="#/class">ຕາຕະລາງຮຽນ</a>
-        <a class="pill" href="#/">← ກັບໜ້າຫຼັກ</a>
-      </div>
-    </header>
-    <section class="card form" style="margin-top:24px">
-      <h3>ແຊັດກັບຜູ້ຊ່ວຍ</h3>
-      <div class="row">
-        <input id="chat" type="text" placeholder="ເຊັ່ນ no class today" style="flex:1;min-width:200px" />
-        <button id="send" class="primary">ສົ່ງ</button>
-      </div>
-      <p id="chat-msg" class="muted"></p>
-      <div id="proposal"></div>
-    </section>
-    <section class="card" id="list"><p class="muted">ກຳລັງໂຫຼດ…</p></section>
-    <p id="err" class="err" role="alert"></p>
-  </main>`;
+  app.innerHTML = await loadHtmlTemplate(pageUrl);
 
   const list = app.querySelector<HTMLElement>("#list");
   const err = app.querySelector<HTMLElement>("#err");
@@ -167,56 +163,70 @@ export async function mountAgent(app: HTMLElement): Promise<void> {
   const send = app.querySelector<HTMLButtonElement>("#send");
   const chatMsg = app.querySelector<HTMLElement>("#chat-msg");
   const proposalBox = app.querySelector<HTMLElement>("#proposal");
-  if (!list || !err || !chat || !send || !chatMsg || !proposalBox) return;
+  const inboxTemplate = app.querySelector<HTMLTemplateElement>("#inbox-row-template");
+  const proposalTemplate = app.querySelector<HTMLTemplateElement>("#proposal-template");
+  if (!list || !err || !chat || !send || !chatMsg || !proposalBox || !inboxTemplate || !proposalTemplate) return;
 
   const refresh = async (): Promise<void> => {
     try {
-      list.innerHTML = listHtml(await loadRows());
+      renderRows(list, await loadRows(), inboxTemplate);
     } catch (e) {
-      list.innerHTML = `<p class="err">ໂຫຼດບໍ່ໄດ້: ${esc(e instanceof Error ? e.message : String(e))}</p>`;
+      const error = document.createElement("p");
+      error.className = "err";
+      error.textContent = `ໂຫຼດບໍ່ໄດ້: ${e instanceof Error ? e.message : String(e)}`;
+      list.replaceChildren(error);
     }
   };
 
   // Confirm card: shows what will be saved (with code-computed weekdays) and waits for the student.
   const showCard = (p: Proposal): void => {
-    proposalBox.innerHTML = `<div class="card" style="margin-top:12px">
-      <p>${esc(describeProposal(p))}</p>
-      <div class="row" style="margin-top:8px">
-        <button id="confirm-btn" class="primary">ຢືນຢັນ</button>
-        <button id="dismiss-btn" class="pill">ຍົກເລີກ</button>
-      </div>
-    </div>`;
-    const confirmBtn = proposalBox.querySelector<HTMLButtonElement>("#confirm-btn");
-    const dismissBtn = proposalBox.querySelector<HTMLButtonElement>("#dismiss-btn");
-    if (!confirmBtn || !dismissBtn) return;
+    const card = proposalTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    card.querySelector(".proposal-description")!.textContent = describeProposal(p);
+    proposalBox.replaceChildren(card);
+    const confirmBtn = card.querySelector<HTMLButtonElement>(".confirm-btn")!;
+    const dismissBtn = card.querySelector<HTMLButtonElement>(".dismiss-btn")!;
 
+    const confirmation = createConfirmation(async () => {
+      const problem = await applyProposal(p);
+      if (problem) throw new SaveProblem(problem);
+    });
     dismissBtn.addEventListener("click", () => {
+      if (!confirmation.cancel()) return;
       proposalBox.innerHTML = "";
       chatMsg.className = "muted";
       chatMsg.textContent = "";
     });
+    let saving = false;
     confirmBtn.addEventListener("click", () => {
+      if (saving) return;
+      saving = true;
+      dismissBtn.disabled = true;
+      send.disabled = true;
       void (async () => {
         confirmBtn.disabled = true;
-        const problem = await applyProposal(p);
-        if (problem) {
-          confirmBtn.disabled = false;
+        try {
+          if (!await confirmation.confirm()) return;
+          proposalBox.innerHTML = "";
+          chat.value = "";
+          chatMsg.className = "muted";
+          chatMsg.textContent = "ບັນທຶກແລ້ວ";
+        } catch (error) {
           chatMsg.className = "err";
-          chatMsg.textContent = problem;
-          return;
+          chatMsg.textContent = error instanceof SaveProblem ? error.message : "ບັນທຶກບໍ່ສຳເລັດ. ກະລຸນາກວດເບິ່ງກ່ອນລອງອີກຄັ້ງ.";
+          saving = false;
+          confirmBtn.disabled = false;
+        } finally {
+          dismissBtn.disabled = false;
+          send.disabled = false;
         }
-        proposalBox.innerHTML = "";
-        chat.value = "";
-        chatMsg.className = "muted";
-        chatMsg.textContent = "ບັນທຶກແລ້ວ ✅";
       })();
     });
   };
 
   // Ask the AI first. A valid proposal is shown (card or plain message); nothing is saved
-  // until the student confirms. If the AI fails for any reason, fall back to the keyword
-  // parser and save to class_notes as before.
+  // until the student confirms, including when the keyword parser is used.
   const submitChat = async (): Promise<void> => {
+    if (send.disabled) return;
     chatMsg.className = "muted";
     chatMsg.textContent = "";
     proposalBox.innerHTML = "";
@@ -228,32 +238,14 @@ export async function mountAgent(app: HTMLElement): Promise<void> {
     send.disabled = true;
     try {
       chatMsg.textContent = "AI ກຳລັງຄິດ…";
-      const proposal = await askClassChat(text);
-      if (proposal) {
-        if (isActionable(proposal)) {
-          chatMsg.textContent = "🤖 ກວດເບິ່ງແລ້ວກົດຢືນຢັນ";
-          showCard(proposal);
-        } else {
-          chatMsg.textContent = `🤖 ${describeProposal(proposal)}`;
-        }
-        return;
+      const { proposal, fallback } = await resolveChat(text, askClassChat);
+      if (fallback) chatMsg.textContent = "AI ບໍ່ຕອບ ໃຊ້ການຈັບຄຳແທນ. ";
+      if (isActionable(proposal)) {
+        chatMsg.textContent += "ກະລຸນາກວດເບິ່ງແລ້ວກົດຢືນຢັນ";
+        showCard(proposal);
+      } else {
+        chatMsg.textContent += proposal.message;
       }
-
-      const parsed = parseNote(text);
-      if (!parsed) {
-        chatMsg.textContent = "ກະລຸນາພິມຂໍ້ຄວາມກ່ອນ";
-        return;
-      }
-      const { error } = await supabase
-        .from("class_notes")
-        .insert({ kind: parsed.kind, content: parsed.content });
-      if (error) {
-        chatMsg.className = "err";
-        chatMsg.textContent = error.message;
-        return;
-      }
-      chat.value = "";
-      chatMsg.textContent = `ບັນທຶກແລ້ວ (kind = ${parsed.kind}) — AI ບໍ່ຕອບ ໃຊ້ຕົວຈັບຄຳແທນ`;
     } finally {
       send.disabled = false;
     }

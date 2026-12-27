@@ -1,0 +1,26 @@
+<main class="wrap">
+  <header class="top">
+    <div><h1>ຕາຕະລາງຮຽນ</h1><p class="muted">ຈັດການຕາຕະລາງຮຽນປະຈໍາອາທິດ</p></div>
+    <div class="row"><a class="pill" href="#/agent/class">ຜູ້ຊ່ວຍຕາຕະລາງຮຽນ</a><a class="pill" href="#/">← ໜ້າຫຼັກ</a></div>
+  </header>
+  <section class="card form page-section-spaced">
+    <h3 id="class-form-title">ເພີ່ມຄາບຮຽນ</h3>
+    <form id="class-form">
+      <p><label>ວິຊາ <input name="subject" required maxlength="200"></label></p>
+      <p><label>ມື້ <select name="day" required id="class-day"></select></label></p>
+      <p><label>ເວລາເລີ່ມ <input name="start" type="time" required></label></p>
+      <p><label>ເວລາສິ້ນສຸດ <input name="end" type="time"></label></p>
+      <p><label>ຫ້ອງຮຽນ <input name="location" maxlength="200"></label></p>
+      <div class="row"><button class="primary" type="submit">ບັນທຶກ</button><button class="pill" id="cancel-edit" type="button" hidden>ຍົກເລີກ</button></div>
+    </form>
+    <p id="class-message" role="status"></p>
+  </section>
+  <section id="class-list" class="page-section-spaced" aria-live="polite"></section>
+  <template id="class-day-template"><section class="card class-day"><h3></h3></section></template>
+  <template id="class-row-template">
+    <div class="between class-row">
+      <p class="class-detail"></p>
+      <div class="row"><button class="pill edit-class" type="button">ແກ້ໄຂ</button><button class="pill delete-class" type="button">ລຶບ</button></div>
+    </div>
+  </template>
+</main>

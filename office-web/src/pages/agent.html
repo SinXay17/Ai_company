@@ -1,0 +1,31 @@
+<main class="wrap">
+  <header class="top">
+    <div><h1>ຜູ້ຊ່ວຍຕາຕະລາງຮຽນ</h1><p class="muted">ລາຍງານ ແລະບັນທຶກການຮຽນ</p></div>
+    <div class="row"><a class="pill" href="#/class">ຕາຕະລາງຮຽນ</a><a class="pill" href="#/">← ກັບໜ້າຫຼັກ</a></div>
+  </header>
+  <section class="card form page-section-spaced">
+    <h3>ແຊັດກັບຜູ້ຊ່ວຍ</h3>
+    <div class="row">
+      <input id="chat" class="chat-input" type="text" placeholder="ຕົວຢ່າງ ຢຸດຮຽນມື້ນີ້" />
+      <button id="send" class="primary">ສົ່ງ</button>
+    </div>
+    <p id="chat-msg" class="muted"></p>
+    <div id="proposal"></div>
+  </section>
+  <section class="card" id="list"><p class="muted">ກຳລັງໂຫຼດ…</p></section>
+  <p id="err" class="err" role="alert"></p>
+  <template id="inbox-row-template">
+    <article class="day">
+      <div class="between"><h3 class="inbox-title"></h3><span class="badge ok inbox-new">ໃໝ່</span></div>
+      <p class="mono muted inbox-time"></p>
+      <p class="inbox-body"></p>
+      <div class="row inbox-actions"><button class="pill read" type="button">ໝາຍວ່າອ່ານແລ້ວ</button></div>
+    </article>
+  </template>
+  <template id="proposal-template">
+    <section class="card proposal-card">
+      <p class="proposal-description"></p>
+      <div class="row proposal-actions"><button class="primary confirm-btn" type="button">ຢືນຢັນ</button><button class="pill dismiss-btn" type="button">ຍົກເລີກ</button></div>
+    </section>
+  </template>
+</main>

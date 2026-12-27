@@ -362,10 +362,6 @@ input[type=search]:focus {
   color: var(--muted)
 }
 
-.empty .emoji {
-  font-size: 32px
-}
-
 @media(max-width:720px) {
   h1 {
     font-size: 24px;
@@ -405,6 +401,14 @@ a.card.clickable:hover { box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1); }
 .form input, .form select { padding: 10px 12px; border: 1px solid #d0d5dd; border-radius: 8px; font: inherit; background: #fff; }
 .day { padding: 8px 0; }
 .day h3 { margin: 8px 0; }
+.bootstrap-loading { padding: 2rem; }
+.page-section-spaced { margin-top: 24px; }
+.chat-input { flex: 1; min-width: 200px; }
+.inbox-body { white-space: pre-wrap; margin-top: 8px; }
+.inbox-actions, .proposal-actions { margin-top: 8px; }
+.proposal-card { margin-top: 12px; }
+.class-day { margin-bottom: 12px; }
+.class-row { margin-top: 12px; }
 .sched-row { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid #eef0f3; }
 .sched-row .msg { flex: 1; }
 .del { color: #b42318; }

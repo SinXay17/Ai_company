@@ -21,7 +21,7 @@ async function route(): Promise<void> {
   }
   // ໜ້າອື່ນຕ້ອງ login ກ່ອນ
   if (!session) {
-    mountLogin(app);
+    await mountLogin(app);
     return;
   }
   if (path === "/agent/class") {
@@ -32,7 +32,7 @@ async function route(): Promise<void> {
     await mountClass(app);
     return;
   }
-  mountHome(app);
+  await mountHome(app);
 }
 
 window.addEventListener("hashchange", () => void route());

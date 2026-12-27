@@ -1,5 +1,8 @@
 import { google } from "googleapis";
 import { createClient } from "@supabase/supabase-js";
+import {
+  buildScheduleReports, laosDate, type ScheduleRow, type OverrideRow, type NoteRow,
+} from "./daily-reports";
 
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
@@ -9,47 +12,55 @@ const LOG_SHEET_ID = process.env.LOG_SHEET_ID;
 
 type RunStatus = "SUCCESS" | "FAILURE";
 
-type ClassRow = {
-  subject: string;
-  location: string | null;
-  start_time: string;
-  end_time: string;
-};
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// ຫາມື້ໃນອາທິດຕາມເວລາລາວ (1=ຈັນ ... 7=ອາທິດ)
-function laosDayOfWeek(): number {
-  const offset = 7 * 60 * 60 * 1000;
-  const day = new Date(Date.now() + offset).getUTCDay();
-  return day === 0 ? 7 : day;
-}
-
-// ຕັດ "08:30:00" ໃຫ້ເຫຼືອ "08:30"
-function formatTime(time: string): string {
-  return time.slice(0, 5);
-}
-
-async function getTodayClasses(): Promise<ClassRow[]> {
-  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
-    throw new Error("ຂາດ SUPABASE_URL ຫຼື SUPABASE_SECRET_KEY ໃນ environment");
-  }
-
-  // ໃຊ້ secret key ສະເພາະຝັ່ງ agent ເທົ່ານັ້ນ
+async function loadScheduleInputs(date: string): Promise<{
+  schedule: ScheduleRow[]; overrides: OverrideRow[]; notes: NoteRow[];
+}> {
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) throw new Error("ຂາດການຕັ້ງຄ່າ Supabase");
   const supabase = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+  // Read every page, including weekly rows for classes moved from other days.
+  async function pages<T>(
+    fetchPage: (from: number, to: number) => PromiseLike<{
+      data: unknown[] | null; error: { message: string } | null;
+    }>,
+  ): Promise<T[]> {
+    const rows: T[] = [];
+    for (let from = 0; ; from += 500) {
+      const { data, error } = await fetchPage(from, from + 499);
+      if (error) throw new Error("ດຶງຂໍ້ມູນບໍ່ສຳເລັດ: " + error.message);
+      rows.push(...(data ?? []) as T[]);
+      if (!data || data.length < 500) return rows;
+    }
+  }
+  const [schedule, overrides, notes] = await Promise.all([
+    pages<ScheduleRow>((from, to) => supabase.from("class_schedule")
+      .select("id, user_id, day_of_week, subject, location, start_time, end_time")
+      .order("id").range(from, to)),
+    pages<OverrideRow>((from, to) => supabase.from("class_overrides")
+      .select("id, user_id, subject, action, original_date, new_date, created_at")
+      .order("id").range(from, to)),
+    pages<NoteRow>((from, to) => supabase.from("class_notes")
+      .select("id, user_id, note_date, kind, content, created_at")
+      .eq("note_date", date).order("id").range(from, to)),
+  ]);
+  return { schedule, overrides, notes };
+}
 
-  const { data, error } = await supabase
-    .from("class_schedule")
-    .select("subject, location, start_time, end_time")
-    .eq("day_of_week", laosDayOfWeek())
-    .order("start_time", { ascending: true });
-
-  if (error) throw new Error(`ດຶງຕາຕະລາງຈາກ Supabase ບໍ່ສຳເລັດ: ${error.message}`);
-  return (data ?? []) as ClassRow[];
+async function writeInbox(userId: string, body: string, date: string): Promise<void> {
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) throw new Error("ຂາດການຕັ້ງຄ່າ Supabase");
+  const supabase = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { error } = await supabase.from("inbox").insert({
+    user_id: userId, agent: "class-agent", title: "ຕາຕະລາງຮຽນ " + date, body,
+  });
+  if (error) throw new Error("ບັນທຶກ Inbox ບໍ່ສຳເລັດ: " + error.message);
 }
 
 async function sendToDiscord(message: string): Promise<void> {
@@ -103,25 +114,30 @@ async function main(): Promise<void> {
   let failure: unknown;
 
   try {
-    if (!WEBHOOK_URL) {
-      throw new Error("ຂາດ DISCORD_WEBHOOK_URL ໃນ environment");
+    const date = laosDate(new Date());
+    const { schedule, overrides, notes } = await loadScheduleInputs(date);
+    const reports = buildScheduleReports(date, schedule, overrides, notes);
+    const failures: string[] = [];
+    for (const [userId, message] of reports) {
+      try {
+        await writeInbox(userId, message, date);
+      } catch (error) {
+        failures.push(errorMessage(error));
+      }
     }
-
-    const classes = await getTodayClasses();
-    let message: string;
-    if (classes.length === 0) {
-      message = "🎉 ມື້ນີ້ບໍ່ມີຄາບຮຽນ";
+    if (reports.size <= 1) {
+      const message = reports.values().next().value ?? "ມື້ນີ້ບໍ່ມີຄາບຮຽນ";
+      try {
+        await sendToDiscord(message);
+      } catch (error) {
+        failures.push(errorMessage(error));
+      }
     } else {
-      const lines = classes.map((item) => {
-        const room = item.location ? ` (${item.location})` : "";
-        return `🕒 ${formatTime(item.start_time)} - ${item.subject}${room}`;
-      });
-      message = `📚 ຕາຕະລາງຮຽນມື້ນີ້\n${lines.join("\n")}`;
+      failures.push("ຂ້າມ Discord: ຍັງບໍ່ມີຊ່ອງແຍກສຳລັບຫຼາຍຜູ້ໃຊ້");
     }
-
-    await sendToDiscord(message);
-    detail = message;
-    console.log("ສົ່ງສຳເລັດ:\n" + message);
+    detail = `ລາຍງານ ${reports.size} ຜູ້ໃຊ້`;
+    if (failures.length) throw new Error(failures.join("; "));
+    console.log(detail);
   } catch (error: unknown) {
     status = "FAILURE";
     detail = errorMessage(error);

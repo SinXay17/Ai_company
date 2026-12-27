@@ -1,0 +1,36 @@
+<main class="wrap">
+  <header class="top">
+    <div>
+      <h1>ບໍລິສັດ AI – ຫ້ອງການຈໍາລອງ</h1>
+      <p class="muted">ລະບົບຈັດການວຽກພະນັກງານອັດຕະໂນມັດ ແລະ ສົ່ງຂໍ້ຄວາມຜ່ານ Discord</p>
+    </div>
+    <p class="mono muted pill" id="last-run"></p>
+    <a class="back" href="#/">← ກັບໜ້າຫຼັກ</a>
+  </header>
+  <section class="stats" id="stats"></section>
+  <h2>ພະນັກງານ</h2>
+  <section class="grid" id="agents"></section>
+  <section class="card feed-box">
+    <div class="feed-head">
+      <h2>ລາຍການກິດຈະກໍາ</h2>
+      <input id="q" type="search" placeholder="ຄົ້ນຫາບັນທຶກ…" />
+      <div class="seg" id="seg">
+        <button data-f="ALL" class="on">ທັງໝົດ</button>
+        <button data-f="SUCCESS">ສໍາເລັດ</button>
+        <button data-f="FAILURE">ລົ້ມເຫຼວ</button>
+      </div>
+    </div>
+    <div id="feed"></div>
+  </section>
+  <template id="stat-template"><article class="card stat"><p class="label"></p><p class="num"></p><p class="muted stat-hint"></p></article></template>
+  <template id="log-agent-template">
+    <article class="card agent">
+      <div class="agent-head"><div><h3 class="agent-name"></h3><p class="muted agent-role"></p></div></div>
+      <div class="chips"><span class="chip agent-schedule"></span></div>
+      <div class="between"><span class="badge agent-status"></span><span class="mono muted agent-timestamp"></span></div>
+      <div class="preview agent-message"></div>
+    </article>
+  </template>
+  <template id="vacancy-template"><article class="card vacancy"><p class="plus">+</p><h3>ໂຕະວ່າງ</h3><p class="muted">ເພີ່ມລາຍການໃນ <code>public/data/agents.json</code> ເພື່ອເພີ່ມພະນັກງານ AI.</p></article></template>
+  <template id="feed-row-template"><div class="feed-row" role="button" tabindex="0"><span class="mono muted feed-time"></span><strong class="feed-agent"></strong><span class="msg feed-message"></span><span class="badge feed-status"></span></div></template>
+</main>

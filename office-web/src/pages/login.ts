@@ -1,16 +1,9 @@
 import { signIn } from "../auth";
+import { loadHtmlTemplate } from "../load-html-template";
+import pageUrl from "./login.html?url";
 
-export function mountLogin(app: HTMLElement): void {
-  app.innerHTML = `<main class="wrap narrow">
-    <section class="card login">
-      <h1>ເຂົ້າສູ່ລະບົບ</h1>
-      <p class="muted">ສະເພາະເຈົ້າຂອງ AI Company</p>
-      <label>ອີເມວ<input id="email" type="email" autocomplete="username" /></label>
-      <label>ລະຫັດຜ່ານ<input id="password" type="password" autocomplete="current-password" /></label>
-      <button id="go" class="primary">ເຂົ້າສູ່ລະບົບ</button>
-      <p id="err" class="err" role="alert"></p>
-    </section>
-  </main>`;
+export async function mountLogin(app: HTMLElement): Promise<void> {
+  app.innerHTML = await loadHtmlTemplate(pageUrl);
 
   const email = app.querySelector<HTMLInputElement>("#email");
   const password = app.querySelector<HTMLInputElement>("#password");
