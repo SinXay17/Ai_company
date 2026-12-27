@@ -282,7 +282,14 @@ export async function mountAgent(app: HTMLElement, signal: AbortSignal, userId: 
         else if (!await push.enable()) throw new Error("iPhone ຍັງບໍ່ໄດ້ອະນຸຍາດ Notification");
         pushError = "";
       } catch (error) {
-        pushError = `ຕັ້ງຄ່າ Push ບໍ່ສຳເລັດ: ${error instanceof Error ? error.message : String(error)}`;
+        const message = error instanceof Error ? error.message : String(error);
+        const context = error && typeof error === "object" && "context" in error
+          ? (error as { context?: unknown }).context
+          : null;
+        const detail = context instanceof Error
+          ? ` (${context.name}: ${context.message})`
+          : context instanceof Response ? ` (HTTP ${context.status})` : "";
+        pushError = `ຕັ້ງຄ່າ Push ບໍ່ສຳເລັດ: ${message}${detail}`;
       } finally {
         await updatePushUI();
       }
